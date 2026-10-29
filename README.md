@@ -16,7 +16,7 @@ Select **multiple files** and RaceView opens each one in its **own window**, the
 keeps every track **synchronized** against a single *master* track — with
 per-track audio selection, time offset and volume.
 
-Version: **0.99.5**
+Version: **0.99.6**
 
 ## Download
 
@@ -36,7 +36,8 @@ Prebuilt binaries for every release — a Linux **AppImage** and a Windows
   OSD showing the target time and delta; play/pause is confirmed on screen the
   same way (icon + "Playing"/"Paused").
 - **Fullscreen** — per window (double-click, `F`, or button) or all windows at
-  once; floating auto-hiding control bar in fullscreen.
+  once; floating auto-hiding control bar in fullscreen (the mouse pointer hides
+  with it). The monitor is kept out of power saving while playback runs.
 - **MPRIS / D-Bus** — `org.mpris.MediaPlayer2.raceview` for system media keys
   and desktop media widgets (KDE/GNOME).
 - **Internationalization** — English source language with Russian, German,

@@ -24,6 +24,7 @@
 #include <QDoubleSpinBox>
 #include <QCursor>
 #include <QEvent>
+#include <QWheelEvent>
 #include <QResizeEvent>
 #include <QImage>
 #include <QImageReader>
@@ -93,9 +94,12 @@ PlayerWindow::PlayerWindow(int index, MpvPlayer *player, const QString &role,
             return;
         }
         m_barWidget->hide();
+        // The bar is gone: hide the mouse pointer too, otherwise it stays
+        // frozen on screen forever when the user does not move the mouse.
+        m_container->setCursor(Qt::BlankCursor);
     });
 
-    connect(m_sync, &SyncController::startedChanged, this, [this](bool started) {
+    auto applyStarted = [this](bool started) {
         if (m_playBtn)
             m_playBtn->setEnabled(started);
         if (m_seek)
@@ -126,7 +130,12 @@ PlayerWindow::PlayerWindow(int index, MpvPlayer *player, const QString &role,
                 m_audioBtn->setToolTip(QString());
             }
         }
-    });
+    };
+    connect(m_sync, &SyncController::startedChanged, this, applyStarted);
+    // A window created after playback started (track added to a running
+    // session) never sees the signal: initialize it from the current state.
+    if (m_sync->isStarted())
+        applyStarted(true);
     connect(&m_timer, &QTimer::timeout, this, &PlayerWindow::updateBar);
     connect(&m_holdTimer, &QTimer::timeout, this, &PlayerWindow::holdRepeat);
 
@@ -210,6 +219,7 @@ void PlayerWindow::buildControls(QVBoxLayout *lay) {
     m_volSlider->setFixedWidth(90);
     m_volSlider->setToolTip(tr("Volume of this track"));
     m_volSlider->setEnabled(false);
+    m_volSlider->installEventFilter(this);
     connect(m_volSlider, &QSlider::valueChanged, this, [this](int v) {
         m_sync->setTrackVolume(m_index, v);
         showVolumeOsd(v);
@@ -388,6 +398,7 @@ void PlayerWindow::setFullscreen(bool on) {
     } else {
         showNormal();
         m_hideTimer.stop();
+        m_container->unsetCursor();
         if (m_barWidget) {
             m_barWidget->setStyleSheet(QString());
             m_containerLayout->addWidget(m_barWidget);
@@ -469,6 +480,7 @@ void PlayerWindow::showControls() {
     positionBar();
     m_barWidget->show();
     m_barWidget->raise();
+    m_container->unsetCursor();
     m_hideTimer.start(2500);
 }
 
@@ -481,6 +493,18 @@ void PlayerWindow::resizeEvent(QResizeEvent *ev) {
 }
 
 bool PlayerWindow::eventFilter(QObject *obj, QEvent *ev) {
+    if (obj == m_volSlider && ev->type() == QEvent::Wheel) {
+        auto *we = static_cast<QWheelEvent *>(ev);
+        const int dir = we->angleDelta().y() > 0 ? 1 : (we->angleDelta().y() < 0 ? -1 : 0);
+        if (dir != 0) {
+            const int cur = m_volSlider->value();
+            int nv = cur + dir * 10;
+            if ((cur < 100 && nv >= 100) || (cur > 100 && nv <= 100))
+                nv = 100;
+            m_volSlider->setValue(qBound(0, nv, 130));
+        }
+        return true;
+    }
     if (m_fullscreen &&
         (ev->type() == QEvent::MouseMove ||
          ev->type() == QEvent::MouseButtonPress)) {

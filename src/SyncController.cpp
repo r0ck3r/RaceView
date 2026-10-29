@@ -105,6 +105,30 @@ bool SyncController::isPlaying() const {
     return !m_tracks[0].player->isPaused();
 }
 
+bool SyncController::loadTrack(int index, const QString &path) {
+    if (!m_started || index < 0 || path.isEmpty())
+        return false;
+    if (!ensureTracks(index + 1))
+        return false;
+    Track &tr = m_tracks[index];
+    if (tr.enabled)
+        return false; // already part of the session
+    tr.enabled = true;
+    tr.seekPending = false;
+    tr.nudging = false;
+    tr.player->loadFile(path);
+    tr.player->setSpeed(m_speed);
+    tr.player->setVolume(tr.volume);
+    tr.player->setMuted(tr.muted);
+    // Match the master's real state: during a scrub hold the master is
+    // auto-paused and endSeekHold() will issue the corrective seek anyway.
+    tr.player->setPaused(m_tracks[0].player->isPaused());
+    const double t = masterTime();
+    if (t >= 0)
+        tr.player->seekAbsolute(qMax(0.0, t + tr.offset));
+    return true;
+}
+
 void SyncController::togglePlay() {
     if (!m_started || m_tracks.empty())
         return;

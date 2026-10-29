@@ -25,7 +25,10 @@
 #include <QApplication>
 #include <QCloseEvent>
 #include <QUrl>
+#include <QWheelEvent>
 #include <QtMath>
+#include <cmath>
+#include <algorithm>
 
 namespace {
 QString fmtTime(double s) {
@@ -119,6 +122,7 @@ ControlPanel::ControlPanel(SyncController *sync, QWidget *parent)
     m_speed = new QSlider(Qt::Horizontal);
     m_speed->setRange(0, 100);
     m_speed->setValue(50);
+    m_speed->installEventFilter(this);
     connect(m_speed, &QSlider::valueChanged, this, [this] { applySpeed(); });
     speedRow->addWidget(m_speed, 1);
     m_speedLabel = new QLabel("1.00x");
@@ -227,6 +231,11 @@ void ControlPanel::addPathRow() {
                 break;
             }
     });
+    // While a session runs, confirming a path (Enter / focus-out after an
+    // edit) immediately adds that track to the playback.
+    connect(edit, &QLineEdit::editingFinished, this, [this, edit] {
+        tryAddTrack(rowOf(edit));
+    });
     row->addWidget(label);
     row->addWidget(edit, 1);
     row->addWidget(browseBtn);
@@ -273,6 +282,7 @@ void ControlPanel::browse(QLineEdit *target) {
     if (!file.isEmpty()) {
         target->setText(file);
         st.setValue(QStringLiteral("lastDir"), QFileInfo(file).absolutePath());
+        tryAddTrack(rowOf(target));
     }
 }
 
@@ -304,6 +314,9 @@ void ControlPanel::browseFolder() {
     if (ordered.isEmpty())
         return;
     setPaths(ordered);
+    // Running session: every newly filled row joins the playback.
+    for (int i = 1; i < m_rows.size(); ++i)
+        tryAddTrack(i);
 }
 
 void ControlPanel::ensureWindows(int count) {
@@ -313,6 +326,35 @@ void ControlPanel::ensureWindows(int count) {
         connect(w, &PlayerWindow::closed, this, &ControlPanel::onWindowClosed);
         m_windows.append(w);
     }
+}
+
+int ControlPanel::rowOf(QLineEdit *edit) const {
+    for (int i = 0; i < m_rows.size(); ++i)
+        if (m_rows[i].edit == edit)
+            return i;
+    return -1;
+}
+
+// A row that has no active track yet: open its window, wait for the GL
+// render context (vo=libmpv needs it BEFORE loadfile), then load the track
+// and let the sync loop pull it to the master's current position.
+void ControlPanel::tryAddTrack(int row) {
+    if (!m_sync->isStarted() || row < 1 || row >= m_rows.size())
+        return;
+    const QString path = m_rows[row].edit->text().trimmed();
+    if (path.isEmpty() || !QFileInfo::exists(path))
+        return;
+    if (m_sync->isTrackEnabled(row))
+        return;
+    if (!m_sync->preparePlayers(qMax(row + 1, m_sync->trackCount())))
+        return;
+    ensureWindows(row + 1);
+    m_windows[row]->setFilePath(path);
+    m_windows[row]->ensureRenderReady();
+    if (!m_sync->loadTrack(row, path))
+        return;
+    m_windows[row]->show();
+    m_windows[row]->raise();
 }
 
 void ControlPanel::startOrStop() {
@@ -425,6 +467,27 @@ void ControlPanel::closeEvent(QCloseEvent *ev) {
     if (!m_quitting)
         quitApp();
     ev->accept();
+}
+
+bool ControlPanel::eventFilter(QObject *obj, QEvent *ev) {
+    if (obj == m_speed && ev->type() == QEvent::Wheel) {
+        auto *we = static_cast<QWheelEvent *>(ev);
+        const int dir = we->angleDelta().y() > 0 ? 1 : (we->angleDelta().y() < 0 ? -1 : 0);
+        if (dir != 0) {
+            const double cur = sliderToSpeed(m_speed->value());
+            const double g = std::round(cur / 0.25) * 0.25;
+            double target;
+            if (speedToSlider(g) == m_speed->value())
+                target = g + dir * 0.25;
+            else
+                target = dir > 0 ? std::ceil(cur / 0.25 - 1e-9) * 0.25
+                                 : std::floor(cur / 0.25 + 1e-9) * 0.25;
+            target = std::clamp(target, 0.25, 4.0);
+            m_speed->setValue(speedToSlider(target));
+        }
+        return true;
+    }
+    return QWidget::eventFilter(obj, ev);
 }
 
 void ControlPanel::quitApp() {

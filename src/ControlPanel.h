@@ -30,6 +30,7 @@ public:
 
 protected:
     void closeEvent(QCloseEvent *ev) override;
+    bool eventFilter(QObject *obj, QEvent *ev) override;
 
 private slots:
     void browse(QLineEdit *target);
@@ -52,6 +53,10 @@ private:
     void removeRow(int index);
     void refreshRows();
     void ensureWindows(int count);
+    // Load a not-yet-active row into the running session (window first,
+    // render context ready, then SyncController::loadTrack).
+    void tryAddTrack(int row);
+    int rowOf(QLineEdit *edit) const;
     void applySpeed();
     void setStartedUi(bool started);
     void onWindowClosed();

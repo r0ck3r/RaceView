@@ -15,6 +15,7 @@
 #include "ControlPanel.h"
 #include "Icons.h"
 #include "Mpris.h"
+#include "PowerManager.h"
 
 // Qt6 decodes file-system names with the C-locale codec. If the host locale is
 // not UTF-8 (common when an AppImage is launched outside a UTF-8 terminal),
@@ -104,6 +105,11 @@ int main(int argc, char **argv) {
     QObject::connect(&mpris, &Mpris::openUriRequested, &panel,
                      &ControlPanel::openUri);
     mpris.registerService();
+
+    // Keep the monitor out of DPMS power saving while playback runs.
+    PowerManager power;
+    QObject::connect(&sync, &SyncController::startedChanged, &power,
+                     &PowerManager::setInhibit);
 
     const QStringList args = app.arguments();
     if (args.size() >= 2) {

@@ -21,6 +21,11 @@ public:
     bool start(const QStringList &paths);
     bool preparePlayers(int count);
     void stopAll();
+    // Add a track to a running session: loads the file into a currently
+    // disabled track, positioned at the master's current time and matching
+    // its play/pause state. The window with its render context must already
+    // exist (vo=libmpv needs it before loadfile).
+    bool loadTrack(int index, const QString &path);
 
     bool isStarted() const { return m_started; }
     bool seekHolding() const { return m_seekHolding; }
