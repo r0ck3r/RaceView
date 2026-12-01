@@ -53,8 +53,8 @@ public:
         SyncController *s = m_mpris->sync();
         if (!s->isStarted())
             return QStringLiteral("Stopped");
-        return s->isPlaying() ? QStringLiteral("Playing")
-                              : QStringLiteral("Paused");
+        return s->isPlayingIntent() ? QStringLiteral("Playing")
+                                    : QStringLiteral("Paused");
     }
     QString loopStatus() const { return QStringLiteral("None"); }
     void setLoopStatus(const QString &) {}

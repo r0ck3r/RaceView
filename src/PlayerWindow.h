@@ -57,6 +57,8 @@ private:
     void showOsd(double target, double delta);
     void showVolumeOsd(int percent);
     void showStateOsd();
+    void showBufferingOsd();
+    void hideBufferingOsd();
     void positionOsd();
 
     int m_index;
@@ -86,8 +88,10 @@ private:
     QTimer m_hideTimer;
     QTimer m_osdTimer;
     QTimer m_holdTimer;
+    QTimer m_bufferOsdTimer;
     double m_holdDt = 0.0;
     bool m_dragging = false;
     int m_audioTries = 0;
     bool m_lastPlaying = true;
+    bool m_bufferOsdShown = false;
 };

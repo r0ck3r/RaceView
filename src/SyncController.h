@@ -34,16 +34,19 @@ public:
     MpvPlayer *player(int index) const;
     bool isTrackEnabled(int index) const;
     bool isPlaying() const;
-    // What the user asked for: hold-to-seek auto-pauses the players, which is
-    // not a pause the user requested, so it must not look like one in the UI.
-    bool isPlayingIntent() const {
-        return m_seekHolding ? m_seekWasPlaying : isPlaying();
-    }
+    // What the user asked for. This is the single source of truth for the
+    // play/pause UI (button icon + OSD). It only changes on an explicit user
+    // toggle, never because hold-to-seek auto-pauses the players or because
+    // mpv's real "pause" property lags an async command.
+    bool isPlayingIntent() const { return m_playIntent; }
+    // True while any enabled track is mid-seek or stalled refilling its
+    // demuxer cache (the wait the user sees after a far network scrub).
+    bool isBuffering() const { return m_buffering; }
 
     void togglePlay();
     void play();
     void pause();
-    void seekTo(double t);
+    void seekTo(double t, bool exact = true);
     void seekRelative(double dt);
     void nudgeSeek(double dt);
     void endSeekHold();
@@ -79,12 +82,14 @@ signals:
     void seeked(double target);
     void seekPreview(double target);
     void seekProgress(double target, double delta);
+    void bufferingChanged(bool buffering);
 
 private slots:
     void tick();
 
 private:
-    void applySeek(double t);
+    void applySeek(double t, bool exact);
+    void setPlayersPaused(bool paused);
     bool ensureTracks(int count);
 
     struct Track {
@@ -103,13 +108,14 @@ private:
     QTimer m_timer;
     QElapsedTimer m_clock;
     bool m_started = false;
+    bool m_playIntent = false;
+    bool m_buffering = false;
     double m_speed = 1.0;
     double m_volume = 100.0;
 
     // Hold-to-seek: while an arrow key is held we only accumulate a target and
     // drive the OSD; the real (exact) seek is issued once, on key release.
     bool m_seekHolding = false;
-    bool m_seekWasPlaying = false;
     double m_seekTarget = 0.0;
     double m_seekDelta = 0.0;
     qint64 m_seekLastNudgeMs = 0;

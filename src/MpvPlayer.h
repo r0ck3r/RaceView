@@ -35,6 +35,10 @@ public:
 
     void setPaused(bool paused);
     bool isPaused() const;
+    // mpv is mid-seek, or stalled waiting for the demuxer cache to refill
+    // (the usual cause of a long wait after a far seek on a network share).
+    bool seeking() const { return m_seeking; }
+    bool buffering() const { return m_buffering; }
     void setSpeed(double speed);
     // Runtime hwdec switch: mpv reinitializes the decoder, playback continues.
     void setHwdec(const QString &api);
@@ -43,7 +47,7 @@ public:
     void setVolume(double volume);
     double volume() const;
     void setMuted(bool muted);
-    void seekAbsolute(double t);
+    void seekAbsolute(double t, bool exact = true);
     void frameStep(bool backward);
 
     QVector<AudioTrack> audioTracks() const;
@@ -65,5 +69,7 @@ private:
     double m_timePos = -1.0;
     double m_duration = -1.0;
     bool m_pause = false;
+    bool m_seeking = false;
+    bool m_buffering = false;
     QString m_hwdecCurrent;
 };

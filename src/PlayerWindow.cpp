@@ -74,6 +74,14 @@ PlayerWindow::PlayerWindow(int index, MpvPlayer *player, const QString &role,
                 m_osdDelta.clear();
             });
 
+    // Show the buffering OSD only if the stall actually lasts, so quick local
+    // seeks never flash it.
+    m_bufferOsdTimer.setSingleShot(true);
+    connect(&m_bufferOsdTimer, &QTimer::timeout, this, [this] {
+        if (m_sync->isBuffering())
+            showBufferingOsd();
+    });
+
     setCentralWidget(m_container);
     setWindowTitle(role);
     resize(1280, 720);
@@ -119,6 +127,8 @@ PlayerWindow::PlayerWindow(int index, MpvPlayer *player, const QString &role,
             m_timer.start(250);
         } else {
             m_timer.stop();
+            m_bufferOsdTimer.stop();
+            m_bufferOsdShown = false;
             if (m_osd)
                 m_osd->hide();
             m_audioLabels.clear();
@@ -150,6 +160,15 @@ PlayerWindow::PlayerWindow(int index, MpvPlayer *player, const QString &role,
                 if (m_seek && m_sync->seekHolding() && !m_dragging)
                     m_seek->setValue(int(t * 1000));
             });
+    connect(m_sync, &SyncController::bufferingChanged, this, [this](bool b) {
+        if (b) {
+            m_bufferOsdTimer.start(400);
+        } else {
+            m_bufferOsdTimer.stop();
+            if (m_bufferOsdShown)
+                hideBufferingOsd();
+        }
+    });
 }
 
 void PlayerWindow::buildControls(QVBoxLayout *lay) {
@@ -463,6 +482,28 @@ void PlayerWindow::showStateOsd() {
     m_osd->show();
     m_osd->raise();
     m_osdTimer.start(1500);
+}
+
+// Persistent (no auto-hide): shown while a seek/cache stall lasts, hidden when
+// it ends. The 400 ms delay timer in the constructor keeps quick seeks clean.
+void PlayerWindow::showBufferingOsd() {
+    if (!m_sync->isStarted() || !m_osd)
+        return;
+    m_osdDelta.clear();
+    m_osdTimer.stop();
+    const QPixmap icon =
+        icons::svg(icons::bufferOsd(), 44).pixmap(QSize(44, 44));
+    m_osd->showState(tr("Buffering…"), icon);
+    positionOsd();
+    m_osd->show();
+    m_osd->raise();
+    m_bufferOsdShown = true;
+}
+
+void PlayerWindow::hideBufferingOsd() {
+    m_bufferOsdShown = false;
+    if (m_osd)
+        m_osd->hide();
 }
 
 void PlayerWindow::positionOsd() {

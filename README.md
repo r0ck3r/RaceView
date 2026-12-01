@@ -16,7 +16,7 @@ Select **multiple files** and RaceView opens each one in its **own window**, the
 keeps every track **synchronized** against a single *master* track — with
 per-track audio selection, time offset and volume.
 
-Version: **0.99.6**
+Version: **0.99.7**
 
 ## Download
 
@@ -107,6 +107,7 @@ add tracks through the control panel after launch.
 | `RACEVIEW_HWDEC` | Override `hwdec` (default: copy-only list, see above) |
 | `RACEVIEW_HEADLESS` | Headless mode (`vo=null`), for testing |
 | `RACEVIEW_DEBUG` | Verbose mpv logging |
+| `RACEVIEW_CACHE_SECS` | Demuxer cache window in seconds (default: 60) |
 
 ## Configuration
 

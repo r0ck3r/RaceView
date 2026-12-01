@@ -41,6 +41,14 @@ bool MpvPlayer::initialize() {
     const bool headless = qEnvironmentVariableIsSet("RACEVIEW_HEADLESS");
     const bool debug = qEnvironmentVariableIsSet("RACEVIEW_DEBUG");
     const QByteArray hwdec = defaultHwdec().toUtf8();
+    // A file on a mounted network share (SMB/NFS) looks like a local file to
+    // mpv, so it assumes cheap seeks and keeps almost no readahead. After a far
+    // seek the cache is gone and playback stalls re-buffering from the slow
+    // share. Force the demuxer cache and a real readahead window so resume is
+    // immediate; harmless for genuinely local files.
+    QByteArray cacheSecs = qgetenv("RACEVIEW_CACHE_SECS");
+    if (cacheSecs.isEmpty())
+        cacheSecs = "60";
     const char *opts[][2] = {
         {"vo", headless ? "null" : "libmpv"},
         {"terminal", debug ? "yes" : "no"},
@@ -50,6 +58,9 @@ bool MpvPlayer::initialize() {
         {"input-default-bindings", "no"},
         {"input-vo-keyboard", "no"},
         {"hwdec", hwdec.constData()},
+        {"cache", "yes"},
+        {"cache-secs", cacheSecs.constData()},
+        {"demuxer-readahead-secs", "5"},
     };
     for (auto &o : opts)
         mpv_set_option_string(m_handle, o[0], o[1]);
@@ -69,18 +80,24 @@ void MpvPlayer::observeProperties() {
     mpv_observe_property(m_handle, 0, "time-pos", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m_handle, 0, "duration", MPV_FORMAT_DOUBLE);
     mpv_observe_property(m_handle, 0, "pause", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_handle, 0, "seeking", MPV_FORMAT_FLAG);
+    mpv_observe_property(m_handle, 0, "paused-for-cache", MPV_FORMAT_FLAG);
     mpv_observe_property(m_handle, 0, "hwdec-current", MPV_FORMAT_STRING);
 }
 
 void MpvPlayer::loadFile(const QString &path) {
     m_timePos = -1.0;
     m_duration = -1.0;
+    m_seeking = false;
+    m_buffering = false;
     commandAsync({"loadfile", path, "replace"});
 }
 
 void MpvPlayer::stop() {
     m_timePos = -1.0;
     m_duration = -1.0;
+    m_seeking = false;
+    m_buffering = false;
     commandAsync({"stop"});
 }
 
@@ -137,6 +154,16 @@ void MpvPlayer::drainEvents() {
             } else if (std::strcmp(p->name, "pause") == 0) {
                 if (p->format == MPV_FORMAT_FLAG && p->data)
                     m_pause = *static_cast<int *>(p->data) != 0;
+            } else if (std::strcmp(p->name, "seeking") == 0) {
+                if (p->format == MPV_FORMAT_FLAG && p->data)
+                    m_seeking = *static_cast<int *>(p->data) != 0;
+                else if (p->format == MPV_FORMAT_NONE)
+                    m_seeking = false;
+            } else if (std::strcmp(p->name, "paused-for-cache") == 0) {
+                if (p->format == MPV_FORMAT_FLAG && p->data)
+                    m_buffering = *static_cast<int *>(p->data) != 0;
+                else if (p->format == MPV_FORMAT_NONE)
+                    m_buffering = false;
             } else if (std::strcmp(p->name, "hwdec-current") == 0) {
                 // The string belongs to the event: reading it is fine, but
                 // mpv_free() on it wrecks mpv's talloc headers (abort in
@@ -201,8 +228,13 @@ void MpvPlayer::setMuted(bool muted) {
     mpv_set_property_async(m_handle, 0, "mute", MPV_FORMAT_FLAG, &flag);
 }
 
-void MpvPlayer::seekAbsolute(double t) {
-    commandAsync({"seek", QString::number(t, 'f', 3), "absolute+exact"});
+void MpvPlayer::seekAbsolute(double t, bool exact) {
+    // "exact" forces a frame-accurate seek: mpv lands on the nearest preceding
+    // keyframe and decodes forward to the target. Over a slow share that is a
+    // far byte-range read plus a decode burst, so for large scrubs we ask for a
+    // keyframe seek instead and let the sync loop re-align the tracks.
+    const char *flag = exact ? "absolute+exact" : "absolute+keyframes";
+    commandAsync({"seek", QString::number(t, 'f', 3), QLatin1String(flag)});
 }
 
 void MpvPlayer::frameStep(bool backward) {

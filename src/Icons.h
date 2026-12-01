@@ -47,6 +47,13 @@ inline const char *pauseOsd() {
            "<path fill='#ffffff' d='M7 5h4v14H7zM13 5h4v14h-4z'/></svg>";
 }
 
+inline const char *bufferOsd() {
+    return "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
+           "<circle cx='12' cy='12' r='9' fill='none' stroke='#ffffff' stroke-width='2'/>"
+           "<path fill='none' stroke='#ffffff' stroke-width='2' stroke-linecap='round' "
+           "d='M12 7v5l3.5 2.5'/></svg>";
+}
+
 inline const char *audio() {
     return "<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24'>"
            "<path fill='#202020' d='M12 3v10.55A4 4 0 1 0 14 17V7h4V3h-6z'/></svg>";

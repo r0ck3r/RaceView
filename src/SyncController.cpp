@@ -76,6 +76,7 @@ bool SyncController::start(const QStringList &paths) {
         tr.player->setMuted(tr.muted);
     }
 
+    m_playIntent = true;
     m_started = true;
     m_timer.start();
     emit startedChanged(true);
@@ -86,8 +87,12 @@ bool SyncController::start(const QStringList &paths) {
 void SyncController::stopAll() {
     m_timer.stop();
     m_seekHolding = false;
-    m_seekWasPlaying = false;
+    m_playIntent = false;
     m_seekDelta = 0.0;
+    if (m_buffering) {
+        m_buffering = false;
+        emit bufferingChanged(false);
+    }
     if (!m_started)
         return;
     for (const Track &tr : m_tracks)
@@ -129,58 +134,56 @@ bool SyncController::loadTrack(int index, const QString &path) {
     return true;
 }
 
+void SyncController::setPlayersPaused(bool paused) {
+    for (const Track &tr : m_tracks)
+        if (tr.enabled && tr.player)
+            tr.player->setPaused(paused);
+}
+
 void SyncController::togglePlay() {
     if (!m_started || m_tracks.empty())
         return;
-    // During a scrub hold the players are auto-paused for the gesture; the
-    // user-facing state is the intent (m_seekWasPlaying), not the real pause.
-    const bool pause = m_seekHolding ? !m_seekWasPlaying
-                                     : m_tracks[0].player->isPaused();
-    for (const Track &tr : m_tracks)
-        if (tr.enabled)
-            tr.player->setPaused(!pause);
-    if (m_seekHolding)
-        m_seekWasPlaying = !pause;
+    m_playIntent = !m_playIntent;
+    // During a scrub hold the players are intentionally paused for the gesture;
+    // do not actually start playback mid-scrub. endSeekHold() applies the new
+    // intent on key release.
+    if (!m_seekHolding)
+        setPlayersPaused(!m_playIntent);
     emit playbackStateChanged();
 }
 
 void SyncController::play() {
     if (!m_started || m_tracks.empty())
         return;
-    for (const Track &tr : m_tracks)
-        if (tr.enabled)
-            tr.player->setPaused(false);
-    if (m_seekHolding)
-        m_seekWasPlaying = true;
+    m_playIntent = true;
+    if (!m_seekHolding)
+        setPlayersPaused(false);
     emit playbackStateChanged();
 }
 
 void SyncController::pause() {
     if (!m_started || m_tracks.empty())
         return;
-    for (const Track &tr : m_tracks)
-        if (tr.enabled)
-            tr.player->setPaused(true);
-    if (m_seekHolding)
-        m_seekWasPlaying = false;
+    m_playIntent = false;
+    setPlayersPaused(true);
     emit playbackStateChanged();
 }
 
-void SyncController::applySeek(double t) {
+void SyncController::applySeek(double t, bool exact) {
     for (int i = 0; i < int(m_tracks.size()); ++i) {
         Track &tr = m_tracks[i];
         if (!tr.enabled)
             continue;
         tr.seekPending = false;
         double target = (i == 0) ? t : t + tr.offset;
-        tr.player->seekAbsolute(qMax(0.0, target));
+        tr.player->seekAbsolute(qMax(0.0, target), exact);
     }
 }
 
-void SyncController::seekTo(double t) {
+void SyncController::seekTo(double t, bool exact) {
     if (!m_started)
         return;
-    applySeek(t);
+    applySeek(t, exact);
     emit seeked(t);
 }
 
@@ -205,9 +208,12 @@ void SyncController::nudgeSeek(double dt) {
     if (!m_started)
         return;
     if (!m_seekHolding) {
-        m_seekWasPlaying = isPlaying();
-        if (m_seekWasPlaying)
-            pause(); // must run before m_seekHolding is set
+        // Pause the players for the duration of the gesture, but only if the
+        // user's intent is to play. This does NOT touch m_playIntent: the
+        // gesture pause is not a user pause, so the play/pause UI must not
+        // react to it.
+        if (m_playIntent)
+            setPlayersPaused(true);
         m_seekHolding = true;
         double t = masterTime();
         if (t < 0)
@@ -231,11 +237,16 @@ void SyncController::endSeekHold() {
         return;
     m_seekHolding = false;
     const double target = m_seekTarget;
+    // A large scrub does not need frame accuracy: a keyframe seek avoids the
+    // decode-from-keyframe burst that makes a far network seek stall. The sync
+    // loop re-aligns the tracks on the following ticks.
+    const bool bigJump = qAbs(m_seekDelta) > 5.0;
     m_seekDelta = 0.0;
-    seekTo(target);
-    if (m_seekWasPlaying)
-        play();
-    m_seekWasPlaying = false;
+    seekTo(target, !bigJump);
+    // Resume only if the user's intent is to play; the gesture pause is undone
+    // here without changing the intent.
+    if (m_playIntent)
+        setPlayersPaused(false);
 }
 
 void SyncController::frameStep(bool backward) {
@@ -348,8 +359,26 @@ void SyncController::tick() {
         if (tr.enabled && tr.player)
             tr.player->drainEvents();
 
+    bool buf = false;
+    for (const Track &tr : m_tracks)
+        if (tr.enabled && tr.player &&
+            (tr.player->seeking() || tr.player->buffering())) {
+            buf = true;
+            break;
+        }
+    if (buf != m_buffering) {
+        m_buffering = buf;
+        emit bufferingChanged(buf);
+    }
+
     const double t = masterTime();
     if (t < 0)
+        return;
+
+    // While any track is seeking or refilling its cache the positions are in
+    // flux; issuing corrective seeks then only adds network contention and
+    // makes the wait longer. Wait for the seek/cache to settle first.
+    if (m_buffering)
         return;
 
     const bool debug = qEnvironmentVariableIsSet("RACEVIEW_DEBUG");
